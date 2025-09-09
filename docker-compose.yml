@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  # PostgreSQL База данных
+  postgres:
+    image: postgres:15
+    container_name: content_bot_postgres
+    environment:
+      POSTGRES_DB: content_bot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - bot_network
+
+  # Redis для кэширования и очередей
+  redis:
+    image: redis:7-alpine
+    container_name: content_bot_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - bot_network
+
+  # Основное приложение
+  app:
+    build: .
+    container_name: content_bot_app
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/content_bot
+      - REDIS_URL=redis://redis:6379
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - CHATESS_API_KEY=${CHATESS_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - VK_ACCESS_TOKEN=${VK_ACCESS_TOKEN}
+      - INSTAGRAM_ACCESS_TOKEN=${INSTAGRAM_ACCESS_TOKEN}
+    volumes:
+      - ./app:/app/app
+      - ./temp_files:/app/temp_files
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - bot_network
+    restart: unless-stopped
+
+  # Celery Worker для фоновых задач
+  celery_worker:
+    build: .
+    container_name: content_bot_celery
+    command: celery -A app.celery_app worker --loglevel=info
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/content_bot
+      - REDIS_URL=redis://redis:6379
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - CHATESS_API_KEY=${CHATESS_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - VK_ACCESS_TOKEN=${VK_ACCESS_TOKEN}
+      - INSTAGRAM_ACCESS_TOKEN=${INSTAGRAM_ACCESS_TOKEN}
+    volumes:
+      - ./app:/app/app
+      - ./temp_files:/app/temp_files
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - bot_network
+    restart: unless-stopped
+
+  # Celery Beat для планировщика задач
+  celery_beat:
+    build: .
+    container_name: content_bot_beat
+    command: celery -A app.celery_app beat --loglevel=info
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/content_bot
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ./app:/app/app
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - bot_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  bot_network:
+    driver: bridge
